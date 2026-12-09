@@ -1,5 +1,10 @@
 # Xeneon Edge: the touch stack on Linux
 
+> **Note (this fork):** the `edgeline touch` probe and the X11 touch code
+> (`src/x11/`) were removed. Touch needs no help from this project: the
+> kernel's `hid-multitouch` driver handles it, and touchveil reads it via
+> evdev. The findings below are kept as hardware reference.
+
 Status legend matches [PROTOCOL.md](../PROTOCOL.md): **VERIFIED** (proven
 against this device), **CANDIDATE**, **HYPOTHESIS**.
 

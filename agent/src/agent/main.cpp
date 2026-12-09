@@ -1,9 +1,9 @@
 // edgeline-agent: the headless process that owns the panel.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// There is no window here. The agent talks DDC, xinput, XI2 and hidraw, and
-// exposes all of it on a UNIX socket. The Electron UI is one client; the CLI
-// is another; a shell with socat is a third, which is how this gets debugged.
+// There is no window here. The agent talks DDC/CI (via ddcutil) and hidraw,
+// and exposes both on a UNIX socket. The CLI is one client, touchveil or any
+// other program another; a shell with socat is a third.
 #include "agent/Api.h"
 #include "core/AppSettings.h"
 #include "ipc/RpcServer.h"
@@ -24,8 +24,8 @@ void printUsage(std::FILE* out, const char* argv0)
     std::fprintf(out,
         "usage: %s [--socket PATH] [--version] [--help]\n"
         "\n"
-        "Runs headless and owns the Corsair Xeneon Edge: DDC picture control,\n"
-        "xinput touch modes, raw touch, telemetry and HID.\n"
+        "Runs headless and owns the Corsair Xeneon Edge: DDC picture control\n"
+        "and HID brightness.\n"
         "\n"
         "  --socket PATH   listen here instead of $XDG_RUNTIME_DIR/edgeline.sock\n"
         "  --version       print the version and exit\n"
@@ -76,9 +76,8 @@ int main(int argc, char** argv)
     // One agent per runtime dir. RpcServer::listen() probes the socket before
     // taking it, but that leaves a window: two agents started together both
     // find no socket, both bind, and the second takes the path over from the
-    // first, which carries on polling the panel over DDC as an orphan. The
-    // interface did exactly that when a refused connection made it spawn twice.
-    // A lock file closes the window. QLockFile recognises a lock whose owner has
+    // first, which carries on polling the panel over DDC as an orphan. A lock
+    // file closes the window. QLockFile recognises a lock whose owner has
     // died, so a SIGKILLed agent cannot block the next one; the stale time is
     // zero so a long-running agent's lock never ages out.
     const QString runtimeDir = qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")
