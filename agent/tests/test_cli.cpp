@@ -233,8 +233,7 @@ int main(int argc, char** argv)
         { QStringLiteral("device"), QJsonObject{ { QStringLiteral("present"), true },
                                                  { QStringLiteral("accessible"), true } } },
         { QStringLiteral("ddc"), QJsonObject{ { QStringLiteral("message"), QStringLiteral("ok") },
-                                              { QStringLiteral("values"), ddcValues } } },
-        { QStringLiteral("touch"), QJsonObject{ { QStringLiteral("mode"), QStringLiteral("own-pointer") } } }
+                                              { QStringLiteral("values"), ddcValues } } }
     };
     fake(QStringLiteral("state.all"), [&]() { return stateAll; });
 
@@ -665,9 +664,9 @@ int main(int argc, char** argv)
         CHECK(w.started());
         CHECK(spinUntil([&]() { return server.clientCount() == 1; }));
 
-        server.broadcast(QStringLiteral("touch"), QJsonObject{ { QStringLiteral("n"), 0 } });
+        server.broadcast(QStringLiteral("screen"), QJsonObject{ { QStringLiteral("n"), 0 } });
         server.broadcast(QStringLiteral("ddc"), QJsonObject{ { QStringLiteral("n"), 1 } });
-        server.broadcast(QStringLiteral("sensors"), QJsonObject{ { QStringLiteral("n"), 0 } });
+        server.broadcast(QStringLiteral("profiles"), QJsonObject{ { QStringLiteral("n"), 0 } });
         server.broadcast(QStringLiteral("device"), QJsonObject{ { QStringLiteral("n"), 2 } });
         server.broadcast(QStringLiteral("ddc"), QJsonObject{ { QStringLiteral("n"), 3 } });
 
@@ -684,8 +683,7 @@ int main(int argc, char** argv)
             CHECK(parseObject(got[2]).value(QStringLiteral("data")).toObject() == nObj(3));
         }
 
-        // The streaming switches are global in the agent: watch must not touch
-        // them, or for that matter send any request at all.
+        // watch is passive: it must not send any request at all.
         CHECK(calls.isEmpty());
 
         w.proc.terminate();
@@ -701,12 +699,12 @@ int main(int argc, char** argv)
         Child w(exe, runtime, { QStringLiteral("watch") });
         CHECK(w.started());
         CHECK(spinUntil([&]() { return server.clientCount() == 1; }));
-        server.broadcast(QStringLiteral("touch"), QJsonObject{ { QStringLiteral("n"), 1 } });
-        server.broadcast(QStringLiteral("sensors"), QJsonObject{ { QStringLiteral("n"), 2 } });
+        server.broadcast(QStringLiteral("screen"), QJsonObject{ { QStringLiteral("n"), 1 } });
+        server.broadcast(QStringLiteral("profiles"), QJsonObject{ { QStringLiteral("n"), 2 } });
         CHECK(spinUntil([&]() { return w.lineCount() >= 2; }));
         const QList<QByteArray> got = lines(w.out);
         CHECK(got.size() == 2);
-        CHECK(w.out.contains("\"touch\"") && w.out.contains("\"sensors\""));
+        CHECK(w.out.contains("\"screen\"") && w.out.contains("\"profiles\""));
 
         // Never kill(0, ...): once the child is gone processId() is 0 and that
         // would signal this test's whole process group, ctest included.

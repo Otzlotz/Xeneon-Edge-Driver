@@ -2,12 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "transport/HidEnumerator.h"
 #include "transport/HidRecon.h"
-#include "core/AppSettings.h"
-#include "core/SensorSource.h"
 #include "ipc/RpcClient.h"
 #include "ipc/RpcServer.h"
-#include "core/UpdateChecker.h"
-#include "x11/TouchProbe.h"
 
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -16,7 +12,6 @@
 #include <QLocalSocket>
 #include <QSocketNotifier>
 #include <QStringList>
-#include <QTimer>
 
 #include <csignal>
 #include <cerrno>
@@ -45,106 +40,17 @@ static int cmdList()
     return info->accessible ? 0 : 2;
 }
 
-static int cmdTouch(int argc, char** argv)
-{
-    xen::TouchReport r = xen::TouchProbe::run();
-
-    std::printf("XENEON EDGE TOUCH STACK  (read-only, nothing is written)\n\n");
-    if (!r.haveDigitizer) {
-        std::printf("%s\n", r.verdict.c_str());
-        return 1;
-    }
-
-    std::printf("Digitizer USB id: %s  (separate device from the Bragi channel 1b1c:1d0d)\n\n",
-                r.usbId.c_str());
-
-    std::printf("Kernel view (HID interfaces):\n");
-    for (auto const& i : r.interfaces) {
-        std::printf("  %s\n", i.hidId.c_str());
-        std::printf("    driver:        %s\n", i.driver.c_str());
-        std::printf("    descriptor:    %zu bytes\n", i.descriptorBytes);
-        if (i.fingerCollections > 0)
-            std::printf("    finger slots:  %d Digitizer/Finger collections declared\n",
-                        i.fingerCollections);
-        if (i.contactCountMax > 0)
-            std::printf("    contact max:   %d (Contact Count Maximum)\n", i.contactCountMax);
-        if (i.configReportId >= 0)
-            std::printf("    device config: feature report 0x%02X (input-mode switch)\n",
-                        i.configReportId);
-        if (!i.inputName.empty())
-            std::printf("    input node:    %s  \"%s\"\n",
-                        i.eventNode.empty() ? "(none)" : i.eventNode.c_str(),
-                        i.inputName.c_str());
-        else
-            std::printf("    input node:    (none, interface produces no evdev device)\n");
-    }
-
-    std::printf("\nX server view (touch-capable devices):\n");
-    if (r.xdevices.empty()) {
-        std::printf("  (none)\n");
-    }
-    for (auto const& x : r.xdevices) {
-        std::printf("  id=%d  \"%s\"%s%s\n", x.id, x.name.c_str(),
-                    x.eventNode.empty() ? "" : "  node=",
-                    x.eventNode.c_str());
-        if (x.hasTouchClass)
-            std::printf("    XITouchClass: max %d simultaneous contacts, %s touch\n",
-                        x.maxContacts, x.directMode ? "direct" : "dependent");
-        else
-            std::printf("    XITouchClass: absent (pointer-emulation interface)\n");
-    }
-
-    std::printf("\n%s\n", r.verdict.c_str());
-
-    bool live = false;
-    int seconds = 10;
-    for (int i = 2; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--live") == 0) {
-            live = true;
-            if (i + 1 < argc) {
-                int const v = std::atoi(argv[i + 1]);
-                if (v > 0) seconds = v;
-            }
-        }
-    }
-    if (!live) {
-        std::printf("\n%s\n", r.note.c_str());
-        return 0;
-    }
-
-    std::printf("\nListening %d seconds. Put as many fingers on the Edge as you can.\n", seconds);
-    std::fflush(stdout);
-    long begins = 0;
-    std::string err;
-    int const peak = xen::TouchProbe::capturePeak(seconds, &begins, &err);
-    if (peak < 0) {
-        std::printf("live capture failed: %s\n", err.c_str());
-        return 3;
-    }
-    std::printf("\nMeasured: peak %d simultaneous contacts, %ld touch-begin events.\n",
-                peak, begins);
-    if (peak <= 1 && begins > 0)
-        std::printf("Only one contact at a time arrived. Touches may be routed through the "
-                    "pointer-emulation interface rather than the digitizer.\n");
-    if (begins == 0)
-        std::printf("No touch events arrived at all. Check that the panel was actually "
-                    "touched and that the X server sees it.\n");
-    return 0;
-}
-
 static void printUsage(std::FILE* out, const char* argv0)
 {
     std::fprintf(out,
         "usage: %s <command> [args]\n"
         "\n"
         "\nTalking to the agent (edgeline-agent must be running):\n"
-        "  status              panel, DDC and touch state at a glance\n"
+        "  status              panel and DDC state at a glance\n"
         "  get <property>      read a picture value\n"
         "  set <property> <n>  write a picture value\n"
         "  reset <scope>       restore panel defaults\n"
         "                      factory | brightness | colour\n"
-        "  touch mode [<mode>] show or set the touch mode\n"
-        "                      off | main-cursor | own-pointer | ripple\n"
         "  gain <r> <g> <b>    set the RGB gain in one go\n"
         "  profile <sub>       list | show <name> | save <name> [--overwrite]\n"
         "                      | apply <name> | delete <name> | rename <from> <to>\n"
@@ -157,107 +63,10 @@ static void printUsage(std::FILE* out, const char* argv0)
         "\nDirect hardware inspection (no agent needed):\n"
         "  list    identify the Edge and check hidraw access\n"
         "  probe   read-only HID reconnaissance (sends nothing)\n"
-        "  touch   report the touch stack; --live measures real contacts\n"
-        "  gpus    every GPU found, and which one the dashboard shows\n"
-        "  update-check  ask GitHub whether a newer release exists\n"
         "\n"
         "  --version   print the version and exit\n"
         "  --help      print this message and exit\n",
         argv0);
-}
-
-// Both vendors, read the same way the dashboard reads them. No agent and no
-// panel: this is nvidia-smi, amdgpu sysfs and lspci, so it answers on a machine
-// with no Edge attached and tells you what the tile would show and why.
-static int cmdGpus(int argc, char** argv)
-{
-    QCoreApplication app(argc, argv);
-    xen::settings::init();
-
-    xen::SensorSource sensors;
-    const QList<xen::GpuInfo> all = sensors.enumerateGpus();
-    if (all.isEmpty()) {
-        std::puts("No GPU telemetry. nvidia-smi is not answering and no amdgpu card "
-                  "is reporting through sysfs.");
-        return 1;
-    }
-
-    const QStringList saved = xen::settings::loadGpuSelection();
-    QStringList shownIds;
-    for (const xen::GpuInfo& g : xen::selectGpus(all, saved))
-        shownIds << g.id;
-
-    std::printf("GPUS  (dashboard tile: %s)\n\n",
-                saved.isEmpty() ? "automatic, the card with the most VRAM" : "chosen");
-    for (const xen::GpuInfo& g : all) {
-        std::printf("%s %s\n", shownIds.contains(g.id) ? "*" : " ",
-                    g.name.toUtf8().constData());
-        std::printf("    id:     %s\n", g.id.toUtf8().constData());
-        std::printf("    source: %s\n", g.source.toUtf8().constData());
-        if (g.utilPct >= 0)
-            std::printf("    load:   %.0f%%\n", g.utilPct);
-        if (g.memTotalGiB >= 0)
-            std::printf("    vram:   %.1f of %.1f GiB\n",
-                        g.memUsedGiB >= 0 ? g.memUsedGiB : 0.0, g.memTotalGiB);
-        if (g.tempC >= 0)
-            std::printf("    temp:   %.0f C\n", g.tempC);
-        // Printed to three decimals because an integrated part really does
-        // report figures like 0.009 W, and rounding that to "0 W" reads as a
-        // driver that is not measuring rather than one that is.
-        if (g.powerW >= 0)
-            std::printf("    power:  %.3f W\n", g.powerW);
-        std::putchar('\n');
-    }
-    std::printf("* shown on the panel dashboard. Change it on the Dashboard page.\n");
-    return 0;
-}
-
-static int cmdUpdateCheck(int argc, char** argv)
-{
-    // Always a manual check: it exists because someone typed it, so it ignores
-    // both the daily throttle and the automatic-checks setting, and it reports
-    // failures instead of swallowing them.
-    QCoreApplication app(argc, argv);
-    xen::settings::init();
-
-    std::printf("Installed: %s\n", EDGELINE_VERSION);
-    std::fflush(stdout);
-
-    xen::UpdateChecker checker;
-    int rc = 1;
-
-    QObject::connect(&checker, &xen::UpdateChecker::updateAvailable, &app,
-                     [&rc](const QString& version, const QString& url) {
-                         std::printf("Available: %s\n%s\n",
-                                     version.toUtf8().constData(),
-                                     url.toUtf8().constData());
-                         rc = 10; // distinct code so scripts can act on it
-                         QCoreApplication::quit();
-                     });
-    QObject::connect(&checker, &xen::UpdateChecker::upToDate, &app,
-                     [&rc](const QString& version) {
-                         std::printf("Up to date (%s is the latest release).\n",
-                                     version.toUtf8().constData());
-                         rc = 0;
-                         QCoreApplication::quit();
-                     });
-    QObject::connect(&checker, &xen::UpdateChecker::checkFailed, &app,
-                     [&rc](const QString& err) {
-                         std::fprintf(stderr, "Check failed: %s\n",
-                                      err.toUtf8().constData());
-                         rc = 3;
-                         QCoreApplication::quit();
-                     });
-
-    // Hard backstop so this can never hang a script.
-    QTimer::singleShot(15000, &app, []() {
-        std::fprintf(stderr, "Check failed: timed out\n");
-        QCoreApplication::exit(3);
-    });
-
-    checker.check(true);
-    const int loopRc = QCoreApplication::exec();
-    return loopRc != 0 ? loopRc : rc;
 }
 
 // Properties the design's CLI examples name, mapped to the VCP codes the panel
@@ -335,7 +144,6 @@ static int cmdStatus(int argc, char** argv)
     }
     const QJsonObject dev = rep.result.value(QStringLiteral("device")).toObject();
     const QJsonObject ddc = rep.result.value(QStringLiteral("ddc")).toObject();
-    const QJsonObject touch = rep.result.value(QStringLiteral("touch")).toObject();
     const QJsonObject sys = rep.result.value(QStringLiteral("system")).toObject();
 
     std::printf("edgeline %s\n", sys.value(QStringLiteral("version")).toString().toUtf8().constData());
@@ -345,7 +153,6 @@ static int cmdStatus(int argc, char** argv)
                     && !dev.value(QStringLiteral("accessible")).toBool()
                     ? " (hidraw not accessible)" : "");
     std::printf("  ddc:     %s\n", ddc.value(QStringLiteral("message")).toString().toUtf8().constData());
-    std::printf("  touch:   %s\n", touch.value(QStringLiteral("mode")).toString().toUtf8().constData());
 
     const QJsonObject vals = ddc.value(QStringLiteral("values")).toObject();
     for (const Prop& p : kProps) {
@@ -614,9 +421,8 @@ static void onSignal(int)
     (void)ignored;
 }
 
-// `edgeline watch [<event>...]`. Deliberately sends no request: sensors.stream
-// and touch.stream are switches shared by every client of the agent, and a
-// passive listener must not turn them on or, worse, off for the window.
+// `edgeline watch [<event>...]`. Deliberately sends no request: a passive
+// listener must not change agent state for other clients.
 static int cmdWatch(int argc, char** argv)
 {
     QStringList wanted;
@@ -761,31 +567,6 @@ static int cmdProfile(int argc, char** argv)
     return 0;
 }
 
-static int cmdTouchMode(int argc, char** argv)
-{
-    // `edgeline touch mode own-pointer`
-    QCoreApplication app(argc, argv);
-    if (argc < 4) {
-        const auto rep = xen::RpcClient::call(QStringLiteral("touch.state"));
-        if (!rep.ok) {
-            std::fprintf(stderr, "%s\n", rep.error.toUtf8().constData());
-            return 3;
-        }
-        std::printf("%s\n", rep.result.value(QStringLiteral("mode")).toString().toUtf8().constData());
-        return 0;
-    }
-    const auto rep = xen::RpcClient::call(
-        QStringLiteral("touch.setMode"),
-        QJsonObject{ { QStringLiteral("mode"), QString::fromLocal8Bit(argv[3]) } });
-    if (!rep.ok) {
-        std::fprintf(stderr, "%s\n", rep.error.toUtf8().constData());
-        return 3;
-    }
-    std::printf("touch mode = %s\n",
-                rep.result.value(QStringLiteral("mode")).toString().toUtf8().constData());
-    return 0;
-}
-
 static int cmdReset(int argc, char** argv)
 {
     // The panel implements three separate restore commands, and the narrow ones
@@ -881,20 +662,6 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    if (std::strcmp(argv[1], "touch") == 0) {
-        // `touch mode [...]` talks to the agent; bare `touch` is the read-only
-        // hardware probe. Order matters: the probe would otherwise swallow it.
-        if (argc >= 3 && std::strcmp(argv[2], "mode") == 0)
-            return cmdTouchMode(argc, argv);
-        return cmdTouch(argc, argv);
-    }
-
-    if (std::strcmp(argv[1], "gpus") == 0)
-        return cmdGpus(argc, argv);
-
-    if (std::strcmp(argv[1], "update-check") == 0)
-        return cmdUpdateCheck(argc, argv);
-
     if (std::strcmp(argv[1], "status") == 0)
         return cmdStatus(argc, argv);
 
@@ -921,7 +688,6 @@ int main(int argc, char** argv)
 
     if (std::strcmp(argv[1], "gain") == 0)
         return cmdGain(argc, argv);
-
 
     printUsage(stderr, argv[0]);
     return 64;

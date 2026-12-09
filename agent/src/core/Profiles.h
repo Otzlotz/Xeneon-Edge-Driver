@@ -1,9 +1,10 @@
 // edgeline: named snapshots of everything the panel is set to.
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// The design says a profile stores "picture values, preset, RGB gain, touch
-// mode, calibration matrix, dashboard layout". That is what this stores, one
-// JSON file per profile under ~/.config/edgeline/profiles/.
+// A profile stores the panel's DDC picture values (backlight, contrast,
+// preset, RGB gain, ...), one JSON file per profile under
+// ~/.config/edgeline/profiles/. Older profiles may still carry touchMode and
+// matrix keys; they are ignored.
 //
 // Files rather than one blob so a profile can be copied between machines, kept
 // in a dotfiles repo, or hand-edited, and so a corrupt profile costs you one
@@ -30,7 +31,7 @@ bool save(const QString& name, const QJsonObject& body, QString* errorOut = null
 bool remove(const QString& name, QString* errorOut = nullptr);
 bool rename(const QString& from, const QString& to, QString* errorOut = nullptr);
 
-// The profile applied at startup and shown in the titlebar.
+// The profile applied or saved last.
 QString active();
 void setActive(const QString& name);
 
