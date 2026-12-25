@@ -1,9 +1,9 @@
 # Xeneon Edge: the touch stack on Linux
 
-> **Note (this fork):** the `edgeline touch` probe and the X11 touch code
-> (`src/x11/`) were removed. Touch needs no help from this project: the
-> kernel's `hid-multitouch` driver handles it, and touchveil reads it via
-> evdev. The findings below are kept as hardware reference.
+> **Note (this fork):** touch needs no driver from this project, the kernel's
+> `hid-multitouch` handles it. The udev rule only adds the stable name
+> `/dev/input/xeneon-edge-touch`. The findings below were measured by upstream
+> with its `edgeline touch` probe, which is no longer part of this repository.
 
 Status legend matches [PROTOCOL.md](../PROTOCOL.md): **VERIFIED** (proven
 against this device), **CANDIDATE**, **HYPOTHESIS**.
@@ -20,13 +20,6 @@ The panel advertises 15 simultaneous contacts. Measured on hardware with
 `edgeline touch --live`: **peak 10 simultaneous contacts**, which is both
 hands flat on the panel and as far as a person can test without help. Nothing
 degraded or dropped on the way to 10.
-
-Reproduce any of this with:
-
-```
-edgeline touch            # static report: kernel + X server view
-edgeline touch --live 15  # measure real contacts under your fingers
-```
 
 ## 1. The Edge is two USB devices: VERIFIED
 
@@ -112,14 +105,3 @@ The panel is not the problem. Two things decide whether you get multi-touch:
 Device Mode byte, and writes both bytes back, preserving the Device Identifier.
 Writing a bare mode byte, or writing both bytes with a guessed identifier, is
 worth ruling out before concluding the collection is unbacked.
-
-## 5. How this project uses touch
-
-`src/x11/TouchEventSource.cpp` selects XI2 raw touch on the root window and
-tracks contacts by touch id, so it follows several at once. The touch modes in
-`TouchControl` decide whether the panel drives the system cursor, a second
-independent X pointer, or nothing at all while the app still watches it.
-
-`src/x11/TouchProbe.cpp` implements `edgeline touch`. It is strictly
-read-only: it reads sysfs and queries the X server, and sends nothing to either
-USB device.

@@ -54,7 +54,7 @@ peripheral framing. First bytes to try for the fw-version read (M4):
 | LCD brightness (Link) | `0x03 0x0b 0x64 0x01` | write | HYPOTHESIS | OpenLinkHub `cmdLcdBrightness`: Edge is a display, may differ |
 | LCD power off (Link) | `0x03 0x0b 0x00 0x01` | write | HYPOTHESIS | OpenLinkHub `cmdLcdOff` |
 
-## 4. Read-only recon (M3): what `edgeline probe` does
+## 4. Read-only recon (M3): what upstream's `edgeline probe` does
 
 1. Print USB identity + strings (VERIFIED above).
 2. Decode + dump the 32-byte report descriptor from sysfs.
@@ -85,12 +85,10 @@ Next protocol step (M5): enumerate property ids by GET-sweeping and/or run the
 open-endpoint (`0x0D 0x01`) → read (`0x08 0x01`) transaction to pull structured
 data (firmware, panel info, orientation).
 
-## 5. Writes are gated (M4+)
+## 5. What this driver sends
 
-Every outbound report goes through `core/WriteGate`, which requires explicit
-user confirmation and logs the exact 64-byte TX and any RX to
-`~/.local/share/edgeline/hid.log`. The first gated write will be the
-CANDIDATE fw-version read; results get promoted to VERIFIED here.
+`hid-xeneon-edge.c` sends only `0x0E` and `0x0F 02 <00|01|02> v` (section 6),
+one request at a time, and waits for the reply that echoes the command byte.
 
 ## 6. Screen parameters: VERIFIED
 
@@ -107,18 +105,15 @@ Verified on this panel (screen firmware `20250714V1`, read with command 0x09). T
 - **Brightness exists only here.** Moving it 50 -> 40 -> 50 changed no VCP code
   in a full `ddcutil getvcp scan`. This is iCUE's "Brightness"; iCUE's
   "Backlight" is VCP 0x10 (issue #15).
-- Backlight and contrast read back equal to VCP 0x10 and 0x12, so Edgeline keeps
-  driving those over DDC/CI.
+- Backlight and contrast read back equal to VCP 0x10 and 0x12, so upstream
+  drives those over DDC/CI. This driver uses `0x0F 02 00 v` and `02 01 v`.
 - The HID colour values (104/105/107 on this unit) are on a different scale from
   the DDC gains 0x16/0x18/0x1A (151/127/139) and are not used yet.
-- Edgeline uses only `0x0E` and `0x0F 02 02 v` (`proto/Commands.h`). Both go
-  through WriteGate and are logged.
 
 ## 7. Deliberately out of scope
 
-Firmware flashing, Corsair telemetry/cloud, and any binary blobs. The other
-picture controls (backlight, contrast, colour) use DDC/CI via `ddcutil` (see
-`src/core/DdcClient`).
+Firmware flashing, Corsair telemetry/cloud, and any binary blobs. Colour, input
+source and power are left to DDC/CI (`ddcutil`).
 
 ## Sources
 - OpenRGB `Controllers/CorsairPeripheralV2Controller/` (GPL-2)

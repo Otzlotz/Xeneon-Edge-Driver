@@ -1,5 +1,13 @@
-# Corsair Xeneon Edge (1b1c:1d0d) — grant the logged-in user access to the
-# vendor HID interface (Bragi control channel, used for brightness).
-# Numbered 60-* so TAG+="uaccess" is processed before 73-seat-late.rules.
-SUBSYSTEM=="usb", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1d0d", MODE="0660", TAG+="uaccess"
+# Corsair Xeneon Edge. Numbered 60-* so that TAG+="uaccess" is processed
+# before 73-seat-late.rules.
+
+# Control channel: raw HID access for the logged-in user.
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1b1c", ATTRS{idProduct}=="1d0d", MODE="0660", TAG+="uaccess"
+
+# Backlight, contrast and panel_brightness: writable for the video group.
+SUBSYSTEM=="backlight", KERNEL=="xeneon_edge", ACTION=="add", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod g+w /sys%p/brightness"
+SUBSYSTEM=="hid", DRIVER=="xeneon-edge", ACTION=="bind", RUN+="/bin/chgrp video /sys%p/contrast /sys%p/panel_brightness", RUN+="/bin/chmod g+w /sys%p/contrast /sys%p/panel_brightness"
+
+# Touch: the panel has two event nodes with the same name. This link always
+# points to the real multi-touch one.
+KERNEL=="event*", SUBSYSTEM=="input", KERNELS=="0003:27C0:0859.*", DRIVERS=="hid-multitouch", SYMLINK+="input/xeneon-edge-touch"
