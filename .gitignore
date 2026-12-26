@@ -1,24 +1,10 @@
-# Build output
-build/
-build-*/
+# Kernel module build output
 *.o
-*.a
-*.so
-
-# Editor / tooling caches
-.cache/
-.vscode/
-compile_commands.json
-
-# Qt
-*.autosave
-moc_*.cpp
-qrc_*.cpp
-ui_*.h
-
-# Misc
-*.miff
-*.log
-
-# Agent build output
-agent/build/
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+.module-common.o
+.tmp_versions/
+Module.symvers
+modules.order

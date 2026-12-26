@@ -1,130 +1,95 @@
 # Xeneon Edge Driver
 
-Headless Linux control for the **Corsair Xeneon Edge** (14.5", 2560x720
-touchscreen strip): DDC/CI picture control and the panel's HID brightness,
-served over a local socket and a small CLI.
+Linux driver that makes the **Corsair Xeneon Edge** (14.5", 2560x720
+touchscreen strip) a set of ordinary devices. No daemon, no Qt, no own API.
 
-This is a stripped-down fork of
-[aabdelghani/corsair-xeneon-edge-linux](https://github.com/aabdelghani/corsair-xeneon-edge-linux)
-(EdgeLine). It keeps only the hardware side that
-[touchveil](https://github.com/Otzlotz/touchveil-ai) and similar tools need.
-The Electron UI, the panel dashboard, packaging, telemetry, media and
-notification watchers, per-app rules, the update checker and the X11/xinput
-touch stack were removed.
-
-GPL-3.0, like upstream. No kernel module, no root daemon.
-
-## What is in here
-
-```
-agent/     C++17, Qt Core + Network, hidapi. edgeline-agent (daemon) and edgeline (CLI).
-udev/      60-corsair-xeneon.rules: user access to the Bragi HID interface.
-PROTOCOL.md  The Bragi control channel (1b1c:1d0d), what is verified.
-docs/TOUCH.md  How touch works on Linux (kernel hid-multitouch, no driver needed).
-```
-
-### How the panel is reached
-
-| What | Channel | Needs |
+| Part | Appears as | Provided by |
 | --- | --- | --- |
-| Touch | separate USB device `27c0:0859`, kernel `hid-multitouch` | nothing (works out of the box) |
-| Brightness (iCUE's "Brightness") | Bragi HID `1b1c:1d0d`, hidraw | the udev rule below |
-| Backlight, contrast, preset, RGB gain, input, power | DDC/CI via `ddcutil` (VCP 0x10, 0x12, ...) | `ddcutil`, `i2c-dev`, membership in the `i2c` group |
+| Picture | normal DRM output (`DP-*`, `HDMI-*`) | the kernel, nothing to install |
+| Touch, multi-touch | normal touchscreen, `/dev/input/event*` | the kernel (`hid-multitouch`) |
+| Backlight | `/sys/class/backlight/xeneon_edge` | **this driver** |
+| Contrast, iCUE's "Brightness" | attributes of the HID device | **this driver** |
+| Stable name for touch | `/dev/input/xeneon-edge-touch` | **the udev rule here** |
 
-Touch itself is not handled here at all. Under Wayland/Hyprland, touchveil
-reads the digitizer directly from evdev.
+> **Status:** tested in a VM against an emulated panel (kernels 6.8 and 7.0),
+> not yet on the real device. The backlight command comes from upstream's
+> protocol notes; upstream itself set the backlight over DDC/CI instead.
 
-## Build
+## Install
 
-Dependencies (Debian/Ubuntu names): `cmake`, `pkg-config`, `qt6-base-dev`,
-`libhidapi-dev`. At runtime: `ddcutil`.
+You need `dkms`, `make`, a compiler and the headers of your kernel. DKMS
+rebuilds the module after kernel updates.
 
 ```sh
-cmake -S agent -B agent/build -DCMAKE_BUILD_TYPE=Release
-cmake --build agent/build -j"$(nproc)"
-(cd agent/build && ctest)
+sudo make install      # sudo make uninstall removes everything again
 ```
 
-The binaries are `agent/build/edgeline-agent` and `agent/build/edgeline`.
+With Secure Boot on, the module only loads if your DKMS signing key is
+enrolled (`mokutil`).
 
-## Setup, once
+To try it without installing (until the next reboot):
 
 ```sh
-sudo cp udev/60-corsair-xeneon.rules /etc/udev/rules.d/
-sudo udevadm control --reload && sudo udevadm trigger
-sudo modprobe i2c-dev                # make it permanent via /etc/modules-load.d/
-sudo usermod -aG i2c "$USER"         # then log out and back in
+make && sudo insmod hid-xeneon-edge.ko
 ```
 
 ## Use
 
-Start the agent (as your user, e.g. from your compositor's autostart):
+```sh
+brightnessctl -d xeneon_edge set 40%
+brightnessctl -d xeneon_edge get
+```
+
+Always name the device with `-d`: on a laptop, brightnessctl may otherwise pick
+the internal screen.
+
+The other two settings take 0 to 100. Writing needs root or the `video` group:
 
 ```sh
-edgeline-agent &
+cd /sys/bus/hid/drivers/xeneon-edge/0003:1B1C:1D0D.*/
+cat contrast
+echo 50 > panel_brightness     # what iCUE calls "Brightness"
 ```
 
-Then:
+Colour, input source and power are standard DDC/CI and work with `ddcutil`,
+for example `ddcutil setvcp 14 0x05` for 6500 K.
+
+### Touch on the right screen
+
+If touches land on another monitor, bind the touchscreen in the compositor. In
+Hyprland (Lua config, names from `hyprctl monitors`):
+
+```lua
+hl.config({ input = { touchdevice = { output = "DP-2" } } })
+```
+
+The panel has two event nodes called `wch.cn TouchScreen`. Programs that read
+evdev directly should open `/dev/input/xeneon-edge-touch`, which is always the
+multi-touch one. Details are in [docs/TOUCH.md](docs/TOUCH.md).
+
+## Behaviour worth knowing
+
+- `actual_brightness` is read from the panel, so it includes changes made in
+  the on-screen menu. `brightness` is the last value written.
+- `bl_power` has no effect. Switch the output off in the compositor instead.
+- The hidraw node stays available for other tools.
+
+## Test
 
 ```sh
-edgeline status                    # panel and DDC state
-edgeline set brightness 50         # HID brightness, 0..100
-edgeline set backlight 40          # DDC VCP 0x10
-edgeline get contrast
-edgeline gain 90 95 100            # RGB gain (only under the "User" preset)
-edgeline reset colour              # factory | brightness | colour
-edgeline profile save night        # also: list, show, apply, delete, rename
-edgeline list                      # identify the panel, check hidraw access (no agent)
-edgeline probe                     # read-only HID reconnaissance (no agent)
+tests/run-vm.sh [kernel version]
 ```
 
-Values are checked against the panel's real maximum first, so `set sharpness 9`
-is refused with the actual limit instead of failing inside ddcutil.
+This boots the kernel in QEMU, emulates the control channel and the touch
+controller through uhid, and checks the driver and the udev rule. The required
+packages are listed at the top of the script.
 
-### Talking to the agent from another program
+## Credits and license
 
-One JSON object per line on `$XDG_RUNTIME_DIR/edgeline.sock`:
-
-```
-request   {"id":1,"method":"screen.set","params":{"field":"brightness","value":40}}
-response  {"id":1,"result":{...}}   |   {"id":1,"error":"..."}
-event     {"event":"screen","data":{...}}          (unsolicited)
-```
-
-```sh
-edgeline methods                              # every method the agent answers
-edgeline call state.all
-edgeline call --compact ddc.set '{"code":16,"value":40}'
-edgeline watch screen ddc                     # pushed events, one JSON line each
-```
-
-Events: `ddc`, `ddcLog`, `device`, `screen`, `profiles`.
-
-| Method | What it does |
-|---|---|
-| `rpc.methods` | Lists every method name. |
-| `system.info` | Version, config paths, ddcutil version, i2c bus, socket. |
-| `state.all` | system, device, ddc and screen in one reply. |
-| `device.state` | Whether the panel is present and its hidraw node accessible. |
-| `screen.state` | Brightness, backlight and contrast as the panel reports them over HID. `refresh: true` re-reads. |
-| `screen.set` (**writes**) | Sets `field` `brightness` to `value` 0..100 over HID. |
-| `ddc.state` | Last known VCP values with their maxima, plus capabilities. |
-| `ddc.get` | Queues a read of VCP `code`; the value arrives as a `ddc` event. |
-| `ddc.set` (**writes**) | Queues a write of `value` to VCP `code`. **0x60 (input) can black out the panel, 0xD6 (power) can switch it off.** |
-| `ddc.restoreDefaults` (**writes**) | **Panel reset by `scope`: `factory`, `brightness` or `color`.** |
-| `profiles.list` / `profiles.get` | Saved picture profiles. |
-| `profiles.save` / `apply` / `delete` / `rename` (**writes**) | Manage profiles (DDC picture values only). |
-| `agent.quit` (**writes**) | Stops the agent. |
-
-If you only need brightness and do not want a daemon, the raw HID exchange is
-documented in [PROTOCOL.md](PROTOCOL.md), and `ddcutil setvcp 10 <n>` sets the
-backlight directly.
-
-## Credits
-
-All of the hardware work is from upstream EdgeLine by aabdelghani. Protocol
-facts there are re-implemented from open sources; the HID work cross-references
-OpenRGB (GPL-2) and OpenLinkHub (GPL-3), which is why this project is GPL-3.0.
-See [PROTOCOL.md](PROTOCOL.md).
+The protocol was worked out by
+[EdgeLine](https://github.com/aabdelghani/corsair-xeneon-edge-linux) by
+aabdelghani, of which this is a fork; see [PROTOCOL.md](PROTOCOL.md). The
+repository is GPL-3.0. The driver and its tests are newly written and
+GPL-2.0-or-later, so that the module can be combined with the kernel.
 
 Not affiliated with or endorsed by Corsair.
